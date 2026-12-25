@@ -1,0 +1,82 @@
+name: Build LineageOS 21 for m12
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Maximize disk space and add swap
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          sudo fallocate -l 12G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          df -h
+          free -h
+
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 openjdk-17-jdk
+          sudo curl -o /usr/local/bin/repo https://storage.googleapis.com/git-repo-downloads/repo
+          sudo chmod a+x /usr/local/bin/repo
+
+      - name: Verify m12 source repositories exist
+        run: |
+          for repo in \
+            https://github.com/galaxym12development/android_device_samsung_m12 \
+            https://github.com/galaxym12development/android_device_samsung_m12-common \
+            https://github.com/galaxym12development/android_vendor_samsung \
+            https://github.com/galaxym12development/android_kernel_samsung_exynos850 \
+            https://github.com/galaxym12development/android_packages_apps_ims; do
+            git ls-remote --heads "$repo"
+          done
+
+      - name: Sync LineageOS 21 and m12 device trees
+        run: |
+          git config --global user.name "builder"
+          git config --global user.email "builder@local"
+          git config --global color.ui false
+          mkdir -p /mnt/los21/.repo/local_manifests
+          cd /mnt/los21
+          repo init -u https://github.com/LineageOS/android.git -b lineage-21.0 --git-lfs --depth=1
+          cat << 'EOF' > .repo/local_manifests/m12.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <project name="galaxym12development/android_device_samsung_m12" path="device/samsung/m12" remote="github" revision="lineage-21" />
+            <project name="galaxym12development/android_device_samsung_m12-common" path="device/samsung/m12-common" remote="github" revision="lineage-21" />
+            <project name="galaxym12development/android_vendor_samsung" path="vendor/samsung" remote="github" revision="lineage-21" />
+            <project name="galaxym12development/android_kernel_samsung_exynos850" path="kernel/samsung/exynos850" remote="github" revision="android-14.0" />
+            <project name="galaxym12development/android_packages_apps_ims" path="packages/apps/ims" remote="github" revision="lineage-21" />
+          </manifest>
+          EOF
+          repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags --optimized-fetch
+          rm -rf prebuilts/clang/host/darwin-x86 prebuilts/gcc/darwin-x86 prebuilts/go/darwin-x86 prebuilts/jdk/jdk8/darwin-x86
+          df -h
+
+      - name: Run breakfast and build LineageOS 21
+        run: |
+          cd /mnt/los21
+          export USE_CCACHE=0
+          source build/envsetup.sh
+          breakfast m12
+          mka bacon -j$(nproc)
+
+      - name: Upload flashable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage-21-m12-build
+          path: |
+            /mnt/los21/out/target/product/m12/lineage-21.0-*-UNOFFICIAL-m12.zip
+            /mnt/los21/out/target/product/m12/recovery.img
+            /mnt/los21/out/target/product/m12/vbmeta.img
+          retention-days: 7
