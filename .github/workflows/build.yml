@@ -9,17 +9,19 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Maximize disk space and add swap
+      - name: Maximize disk space and configure swap
         run: |
           sudo swapoff -a || true
           sudo rm -f /mnt/swapfile
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache
           sudo docker image prune --all --force || true
           sudo apt-get clean
-          sudo fallocate -l 12G /mnt/swapfile
+          sudo fallocate -l 8G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
+          sudo mkdir -p /mnt/los21
+          sudo chown -R runner:runner /mnt/los21
           df -h
           free -h
 
@@ -48,7 +50,7 @@ jobs:
           git config --global color.ui false
           mkdir -p /mnt/los21/.repo/local_manifests
           cd /mnt/los21
-          repo init -u https://github.com/LineageOS/android.git -b lineage-21.0 --git-lfs --depth=1
+          yes | repo init -u https://github.com/LineageOS/android.git -b lineage-21.0 --git-lfs --depth=1
           cat << 'EOF' > .repo/local_manifests/m12.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <manifest>
@@ -60,7 +62,7 @@ jobs:
           </manifest>
           EOF
           repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags --optimized-fetch
-          rm -rf prebuilts/clang/host/darwin-x86 prebuilts/gcc/darwin-x86 prebuilts/go/darwin-x86 prebuilts/jdk/jdk8/darwin-x86
+          rm -rf prebuilts/clang/host/darwin-x86 prebuilts/gcc/darwin-x86 prebuilts/go/darwin-x86 prebuilts/jdk/jdk8/darwin-x86 prebuilts/android-emulator prebuilts/qemu-kernel
           df -h
 
       - name: Run breakfast and build LineageOS 21
@@ -69,14 +71,16 @@ jobs:
           export USE_CCACHE=0
           source build/envsetup.sh
           breakfast m12
+          df -h
           mka bacon -j$(nproc)
+          ls -lh /mnt/los21/out/target/product/m12/
 
       - name: Upload flashable artifacts
         uses: actions/upload-artifact@v4
         with:
           name: lineage-21-m12-build
           path: |
-            /mnt/los21/out/target/product/m12/lineage-21.0-*-UNOFFICIAL-m12.zip
+            /mnt/los21/out/target/product/m12/lineage-21.0-*.zip
             /mnt/los21/out/target/product/m12/recovery.img
             /mnt/los21/out/target/product/m12/vbmeta.img
           retention-days: 7
